@@ -35,3 +35,48 @@ npm run dev
 - E2E defaults to `VITE_E2E_MOCK_INFERENCE=1` so tests do not download model weights in CI.
 - Real smoke test uses `playwright.real.config.cjs` and real RMBG model inference in browser.
 - Model license tag currently reports `license:other`; perform license review before production deployment.
+
+## Publish automatically to Ixion
+
+The `deploy-ixion` workflow publishes to
+`https://sarahklug.com/background-remover/` on pushes to `main`.
+
+1. In local PowerShell, generate a fresh key for GitHub Actions. Choose an empty
+   passphrase when prompted. Keep your existing root SSH key for your own login.
+
+   ```powershell
+   ssh-keygen -t ed25519 -f "$env:USERPROFILE/.ssh/ixion-background-deploy"
+   Get-Content "$env:USERPROFILE/.ssh/ixion-background-deploy.pub"
+   ```
+
+2. On Ixion, log in as root. If `command -v rsync` prints nothing, install
+   `rsync` with the server's package manager. Create the deploy account and app
+   directory. Replace the quoted placeholder with the full public key from step 1.
+
+   ```bash
+   useradd --create-home --shell /bin/bash background-deploy
+   install -d -m 700 -o background-deploy -g background-deploy /home/background-deploy/.ssh
+   printf '%s\n' 'restrict PASTE_PUBLIC_KEY_HERE' > /home/background-deploy/.ssh/authorized_keys
+   chown background-deploy:background-deploy /home/background-deploy/.ssh/authorized_keys
+   chmod 600 /home/background-deploy/.ssh/authorized_keys
+   install -d -m 755 -o background-deploy -g background-deploy /var/www/sarahklug.com/background-remover
+   awk '{print "95.179.245.130", $1, $2}' /etc/ssh/ssh_host_ed25519_key.pub
+   ```
+
+3. In the GitHub repo, open **Settings > Secrets and variables > Actions** and
+   add two repository secrets. Set `IXION_DEPLOY_KEY` to the contents of the new
+   private key file (without the `.pub` extension). Set `IXION_KNOWN_HOSTS` to the
+   single line printed by the last command on Ixion.
+4. Commit and push the workflow and app changes to `main`. Check
+   **Actions > deploy-ixion** and open the site after the job succeeds.
+
+The existing Nginx root and index settings serve the new subdirectory. If you
+want the two previous public paths to forward to the new address, add the
+following in the HTTPS server block, replacing the old `/BackgroundRemover/`
+location block. Run `nginx -t` before reloading Nginx.
+
+```nginx
+location ~ ^/(BackgroundRemover|Background-Remove-On-Edge)/?$ {
+    return 301 /background-remover/$is_args$args;
+}
+```

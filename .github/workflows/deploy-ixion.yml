@@ -1,0 +1,46 @@
+name: deploy-ixion
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ixion-background-remover
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build -- --base=/background-remover/
+
+      - name: Publish to Ixion
+        env:
+          IXION_DEPLOY_KEY: ${{ secrets.IXION_DEPLOY_KEY }}
+          IXION_KNOWN_HOSTS: ${{ secrets.IXION_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${IXION_DEPLOY_KEY:?Set the IXION_DEPLOY_KEY repository secret}"
+          : "${IXION_KNOWN_HOSTS:?Set the IXION_KNOWN_HOSTS repository secret}"
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          umask 077
+          printf '%s\n' "$IXION_DEPLOY_KEY" > "$ssh_dir/deploy_key"
+          printf '%s\n' "$IXION_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          export RSYNC_RSH="ssh -i $ssh_dir/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts"
+          target=background-deploy@95.179.245.130:/var/www/sarahklug.com/background-remover/
+
+          # Publish assets before the HTML that references them.
+          rsync -r --chmod=D755,F644 --exclude=/index.html dist/ "$target"
+          rsync --chmod=F644 dist/index.html "$target"
